@@ -53,7 +53,7 @@ projects/<slug>/   a video in progress (deleted by `finish` once delivered)
 | `npm run render <video> [ids…] [--scale 0.5]` | full → `out/<slug>.mp4`; with ids → `out/preview.mp4` (just those scenes) |
 | `npm run studio <video>` | live Remotion Studio for one video |
 | `npm run clean [video] [--all]` | delete stills/previews (and renders with --all) |
-| `npm run finish <video> "<Readable Title>" [-- --yes]` | deliver: copy `out/<slug>.mp4` to `../videos/<Readable Title>.mp4` (`-- --to <dir>`), check the copy, then with `--yes` delete the project folder and its `parts` (video.json). Without `--yes` it only lists what it would delete |
+| `npm run finish <video> "<Readable Title>" [-- --yes]` | deliver: copy `out/<slug>.mp4` to `../videos/<Readable Title>.mp4` (or `"<Collection>/<NN> - <Title>"` to file it in a collection folder) (`-- --to <dir>`), check the copy, then with `--yes` delete the project folder and its `parts` (video.json). Without `--yes` it only lists what it would delete |
 
 Each video bundles in isolation (own entry + own public dir), so render time and bundle size don't
 grow with the number of videos. Render a single scene while iterating; only do a full render at the end.

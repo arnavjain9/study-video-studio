@@ -1,8 +1,9 @@
 // Deliver a finished video and delete its working folders. The final MP4 is the only thing kept.
 //   npm run finish <video> "<Readable Title>"          dry run: copies + verifies, lists what would be deleted
 //   npm run finish <video> "<Readable Title>" -- --yes  also deletes projects/<video> and its parts
-// Copies out/<slug>.mp4 to <studio>/../videos/<Readable Title>.mp4 (or --to <dir>) and checks the copy (same size,
-// same duration) before anything is deleted. If out/<slug>.mp4 is gone but the delivered file exists, it checks that
+// Copies out/<slug>.mp4 to <studio>/../videos/<Readable Title>.mp4 (or --to <dir>); a title of the form
+// "<Collection>/<NN> - <Title>" files it in that collection's folder, creating it if needed. It checks the copy
+// (same size, same duration) before anything is deleted. If out/<slug>.mp4 is gone but the delivered file exists, it checks that
 // file instead. Parts are the scratch folders a parallel build merged in: video.json "parts": ["intro-m1", …] or
 // --parts a,b. --force overwrites an existing delivered file.
 import fs from "node:fs";
@@ -19,7 +20,10 @@ if (!fs.existsSync(toDir)) die(`no delivery folder ${toDir} (pass --to <dir>)`);
 
 const duration = (f) => Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f]).toString().trim());
 const src = path.join(v.dir, "out", `${v.slug}.mp4`);
+// The title may name a collection folder: "Brains and Models/09 - Title" → videos/Brains and Models/09 - Title.mp4
 const dest = path.join(toDir, `${title}.mp4`);
+if (title.split("/").length > 2 || title.split("/").some((p) => !p.trim() || p === "." || p === "..")) die(`title must be "<Title>" or "<Collection>/<Title>", got "${title}"`);
+fs.mkdirSync(path.dirname(dest), { recursive: true });
 
 if (fs.existsSync(src)) {
   if (fs.existsSync(dest) && !flags.force) die(`${dest} already exists (--force to overwrite)`);
