@@ -4,6 +4,8 @@ Turn a paper, course outline, article or topic into a narrated, captioned lesson
 actually learn something. An AI coding agent (Claude Code, or any agent that reads `AGENTS.md`) writes the script
 and builds the scenes; the voice runs locally and free.
 
+https://github.com/user-attachments/assets/1a9082af-42a3-44c6-b381-3974e77959dc
+
 ## What it can show
 
 - **Math that moves**: planes that bend under a matrix and an activation, vectors, functions, tangents, gradient steps
