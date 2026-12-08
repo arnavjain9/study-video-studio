@@ -1,24 +1,43 @@
 // Shared engine for narrated explainer videos.
 // A video = ordered scenes; each scene has one narration clip (public/vo/<id>.mp3) whose
 // duration (vo.json) sets the scene length. Animations sync to words via useAt("keyword").
+// Consecutive scenes marked `cont` form one continuous take: one component on screen for all their narration
+// beats, no cut between them, and useAt() finds keywords in any beat of the take.
 import React, { createContext, useContext } from "react";
-import { Audio, Composition, Easing, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
-import { TransitionSeries, linearTiming } from "@remotion/transitions";
+import { AbsoluteFill, Audio, Composition, Easing, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import { TransitionSeries, linearTiming, type TransitionPresentation, type TransitionPresentationComponentProps } from "@remotion/transitions";
 import { fade } from "@remotion/transitions/fade";
 
-export type Scene = { id: string; section: string; title?: string; C: React.FC };
+/**
+ * One narration beat. `C` is the component that draws it. `cont: true` continues the previous scene instead: same
+ * component (omit C), same header, no transition; the take's picture keeps developing across both beats.
+ */
+export type Scene = { id: string; section: string; title?: string; C?: React.FC; cont?: boolean };
 /** One spoken line in a dialogue scene: who says it and when (seconds into the scene's audio). */
 export type VoLine = { who: string; text: string; start: number; end: number };
 /**
  * vo.json entry. `marks` are [charIndex, seconds] sync points (sentence starts, line starts) measured
  * from the audio by tts, over the plain text (style tags stripped). `lines` only for dialogue scenes.
  */
-export type VoEntry = { id: string; dur: number; text: string; marks?: number[][]; lines?: VoLine[]; env?: string };
+export type VoEntry = { id: string; dur: number; text: string; marks?: number[][]; lines?: VoLine[] };
 export type ShellProps = { section: string; title?: string; index: number; count: number; children: React.ReactNode };
-export type Timing = { fps: number; lead: number; tail: number; fade: number; width: number; height: number };
-export type Props = { only: string[] };
+/**
+ * Optional layered Shell (attach as `Shell.layers`). The engine then draws the background once under the whole
+ * video, the header once per run of scenes that share section + title (so a repeated title never re-animates), and
+ * only the scene content transitions, dipping through the background instead of double-exposing two frames.
+ */
+export type ShellLayers = {
+  Background: React.FC<{ progress: number }>;
+  Header: React.FC<{ section: string; title?: string }>;
+  Content: React.FC<{ title?: string; children: React.ReactNode }>;
+};
+/** `gap`: frames of silence between the beats of one continuous take (the picture keeps moving through it). */
+export type Timing = { fps: number; lead: number; tail: number; fade: number; gap: number; width: number; height: number };
+/** Where each beat's narration starts (absolute frame) and how long it runs; filled in by calculateMetadata for scripts. */
+export type BeatInfo = { id: string; from: number; frames: number };
+export type Props = { only: string[]; beats?: BeatInfo[] };
 
-const DEFAULT_TIMING: Timing = { fps: 30, lead: 8, tail: 20, fade: 12, width: 1920, height: 1080 };
+const DEFAULT_TIMING: Timing = { fps: 30, lead: 10, tail: 40, fade: 14, gap: 30, width: 1920, height: 1080 };
 
 /* ---------------------------------------------------------------- narration timing */
 
@@ -26,7 +45,7 @@ const DEFAULT_TIMING: Timing = { fps: 30, lead: 8, tail: 20, fade: 12, width: 19
 export const plain = (s: string) => s.replace(/\[[^\]]*\]\s*|<[^>]*>\s*|\|[^|]*\|\s*/g, "").replace(/\s+([.,!?;:])/g, "$1").trim();
 
 /** Sync points (character index → frame) for one scene. Falls back to even pacing without marks. */
-export type Timeline = { text: string; frames: number; points: [number, number][]; lines: (VoLine & { from: number; to: number; i: number })[]; env?: string };
+export type Timeline = { text: string; frames: number; points: [number, number][]; lines: (VoLine & { from: number; to: number; i: number })[] };
 
 export const sceneTimeline = (v: VoEntry, fps: number): Timeline => {
   const text = plain(v.text);
@@ -41,25 +60,7 @@ export const sceneTimeline = (v: VoEntry, fps: number): Timeline => {
     i += t.length + 1;
     return line;
   });
-  return { text, frames, points, lines, env: v.env };
-};
-
-/**
- * Mouth openness 0..1 at scene frame g from tts's per-frame speech envelope (undefined without one).
- * Smoothed like hand-animated lip flap: opens fast, closes slower, and holds each shape for 4 frames, so the
- * mouth moves about 1.5 times a second instead of jittering with every frame of loudness.
- */
-export const loudnessAt = (tl: Timeline, g: number) => {
-  const env = tl.env;
-  if (!env) return undefined;
-  const raw = (k: number) => (k >= 0 && k < env.length ? parseInt(env[k], 36) / 35 : 0);
-  const held = g - (g % 4);
-  let s = 0;
-  for (let k = Math.max(0, held - 24); k <= held; k++) {
-    const v = raw(k);
-    s = v > s ? s + (v - s) * 0.45 : s * 0.75;
-  }
-  return s > 0.15 ? Math.min(1, s * 1.15) : 0;
+  return { text, frames, points, lines };
 };
 
 /** Frame (within the scene) at which the narrator reaches character `i`. */
@@ -146,19 +147,86 @@ export const useCaption = (prettify: (s: string) => string = (s) => s, maxWords 
 
 /* ---------------------------------------------------------------- composition */
 
+/** One timeline over several beats: texts joined with a space, each beat's sync points shifted to its audio start. */
+const mergeTimelines = (tls: Timeline[], offs: number[]): Timeline => {
+  if (tls.length === 1) return tls[0];
+  let text = "";
+  const pts: [number, number][] = [];
+  const lines: Timeline["lines"] = [];
+  tls.forEach((tl, k) => {
+    const base = k ? text.length + 1 : 0;
+    text = k ? `${text} ${tl.text}` : tl.text;
+    tl.points.forEach(([i, f]) => pts.push([base + i, offs[k] + f]));
+    tl.lines.forEach((l) => lines.push({ ...l, from: l.from + offs[k], to: l.to + offs[k], i: l.i + base }));
+  });
+  const points = pts.filter((p, k) => k === 0 || (p[0] > pts[k - 1][0] && p[1] >= pts[k - 1][1]));
+  return { text, frames: offs[offs.length - 1] + tls[tls.length - 1].frames, points, lines };
+};
+
+type Take = { id: string; section: string; title?: string; C: React.FC; index: number; tl: Timeline; frames: number; beats: { id: string; off: number; frames: number }[] };
+
 const makePlan = (scenes: Scene[], vo: VoEntry[], t: Timing, only: string[]) => {
   const byId = Object.fromEntries(vo.map((v) => [v.id, v]));
   const missing = scenes.filter((s) => !byId[s.id]).map((s) => s.id);
   if (missing.length) throw new Error(`no narration audio for: ${missing.join(", ")} — run npm run tts`);
-  const plan = scenes
-    .map((s, index) => {
-      const v = byId[s.id];
-      const voFrames = Math.ceil(v.dur * t.fps);
-      return { ...s, index, tl: sceneTimeline(v, t.fps), voFrames, frames: t.lead + voFrames + t.tail };
-    })
-    .filter((p) => !only.length || only.includes(p.id));
+  // group beats into takes: a `cont` scene joins the take before it
+  const groups: Scene[][] = [];
+  for (const s of scenes) {
+    if (s.cont && groups.length) groups[groups.length - 1].push(s);
+    else if (!s.C) throw new Error(`scene "${s.id}" has no component: give it C, or cont: true to continue the previous scene`);
+    else groups.push([s]);
+  }
+  const takes: Take[] = groups.map((g, index) => {
+    const tls = g.map((s) => sceneTimeline(byId[s.id], t.fps));
+    const offs: number[] = [];
+    tls.reduce((o, tl) => (offs.push(o), o + tl.frames + t.gap), 0);
+    const tl = mergeTimelines(tls, offs);
+    return { id: g[0].id, section: g[0].section, title: g[0].title, C: g[0].C!, index, tl, frames: t.lead + tl.frames + t.tail, beats: g.map((s, k) => ({ id: s.id, off: offs[k], frames: tls[k].frames })) };
+  });
+  // a partial render keeps whole takes (a beat can't play without the rest of its picture)
+  const plan = takes.filter((p) => !only.length || p.beats.some((b) => only.includes(b.id)));
   const total = plan.reduce((a, p) => a + p.frames, 0) - t.fade * Math.max(0, plan.length - 1);
-  return { plan, total };
+  // scene i starts where the previous one's fade begins
+  const starts: number[] = [];
+  plan.reduce((s, p) => (starts.push(s), s + p.frames - t.fade), 0);
+  const beats: BeatInfo[] = plan.flatMap((p, i) => p.beats.map((b) => ({ id: b.id, from: starts[i] + t.lead + b.off, frames: b.frames })));
+  return { plan, total, starts, beats, count: takes.length };
+};
+
+/** A take's audio (one clip per beat) and its picture, inside whatever wraps the content. */
+const TakeBody: React.FC<{ p: Take; lead: number; wrap: (children: React.ReactNode) => React.ReactNode }> = ({ p, lead, wrap }) => (
+  <>
+    {p.beats.map((b) => (
+      <Sequence key={b.id} from={lead + b.off} layout="none">
+        <Audio src={staticFile(`vo/${b.id}.mp3`)} />
+      </Sequence>
+    ))}
+    <SceneCtx.Provider value={p.tl}>
+      <Sequence from={lead}>{wrap(<p.C />)}</Sequence>
+    </SceneCtx.Provider>
+  </>
+);
+
+/* ---------------------------------------------------------------- transitions (layered shells) */
+
+const smoother = (x: number) => {
+  const v = Math.max(0, Math.min(1, x));
+  return v * v * v * (v * (v * 6 - 15) + 10);
+};
+
+/** Dip: the old content fades out over the first half, the new fades in over the second; never both at once. */
+const DipPresentation: React.FC<TransitionPresentationComponentProps<Record<string, never>>> = ({ children, presentationDirection, presentationProgress: p }) => (
+  <AbsoluteFill style={{ opacity: presentationDirection === "entering" ? smoother(p * 2 - 1) : 1 - smoother(p * 2) }}>{children}</AbsoluteFill>
+);
+const dip = (): TransitionPresentation<Record<string, never>> => ({ component: DipPresentation, props: {} });
+
+/** The header's in/out, timed to the content dip so both change together. */
+const HeaderFade: React.FC<{ dur: number; fade: number; fadeIn: boolean; fadeOut: boolean; children: React.ReactNode }> = ({ dur, fade: fd, fadeIn, fadeOut, children }) => {
+  const f = useCurrentFrame();
+  const h = fd / 2;
+  const a = fadeIn ? smoother((f - h) / h) : 1;
+  const b = fadeOut ? 1 - smoother((f - (dur - fd)) / h) : 1;
+  return <AbsoluteFill style={{ opacity: Math.min(a, b), transform: `translateY(${(1 - a) * 10}px)` }}>{children}</AbsoluteFill>;
 };
 
 /**
@@ -173,24 +241,54 @@ export const defineExplainer = (cfg: {
 }) => {
   const t = { ...DEFAULT_TIMING, ...cfg.timing };
   const { Shell } = cfg;
+  const layers = (Shell as React.FC<ShellProps> & { layers?: ShellLayers }).layers;
+
+  const Layered: React.FC<Props & { L: ShellLayers }> = ({ only, L }) => {
+    const { plan, total, starts } = makePlan(cfg.scenes, cfg.vo, t, only);
+    const f = useCurrentFrame();
+    // runs of consecutive scenes with the same header
+    const runs: { section: string; title?: string; from: number; to: number }[] = [];
+    plan.forEach((p, i) => {
+      const last = runs[runs.length - 1];
+      const end = starts[i] + p.frames;
+      if (last && last.section === p.section && last.title === p.title) last.to = end;
+      else runs.push({ section: p.section, title: p.title, from: starts[i], to: end });
+    });
+    return (
+      <AbsoluteFill>
+        <L.Background progress={total > 1 ? f / (total - 1) : 1} />
+        {runs.map((r, i) => (
+          <Sequence key={`h${i}`} from={r.from} durationInFrames={r.to - r.from}>
+            <HeaderFade dur={r.to - r.from} fade={t.fade} fadeIn={i > 0} fadeOut={i < runs.length - 1}>
+              <L.Header section={r.section} title={r.title} />
+            </HeaderFade>
+          </Sequence>
+        ))}
+        <TransitionSeries>
+          {plan.flatMap((p, i) => {
+            const seq = (
+              <TransitionSeries.Sequence key={p.id} durationInFrames={p.frames}>
+                <TakeBody p={p} lead={t.lead} wrap={(ch) => <L.Content title={p.title}>{ch}</L.Content>} />
+              </TransitionSeries.Sequence>
+            );
+            return i === 0
+              ? [seq]
+              : [<TransitionSeries.Transition key={`t-${p.id}`} presentation={dip()} timing={linearTiming({ durationInFrames: t.fade })} />, seq];
+          })}
+        </TransitionSeries>
+      </AbsoluteFill>
+    );
+  };
 
   const Explainer: React.FC<Props> = ({ only }) => {
-    const { plan } = makePlan(cfg.scenes, cfg.vo, t, only);
+    if (layers) return <Layered only={only} L={layers} />;
+    const { plan, count } = makePlan(cfg.scenes, cfg.vo, t, only);
     return (
       <TransitionSeries>
         {plan.flatMap((p, i) => {
           const seq = (
             <TransitionSeries.Sequence key={p.id} durationInFrames={p.frames}>
-              <Sequence from={t.lead} layout="none">
-                <Audio src={staticFile(`vo/${p.id}.mp3`)} />
-              </Sequence>
-              <SceneCtx.Provider value={p.tl}>
-                <Sequence from={t.lead}>
-                  <Shell section={p.section} title={p.title} index={p.index} count={cfg.scenes.length}>
-                    <p.C />
-                  </Shell>
-                </Sequence>
-              </SceneCtx.Provider>
+              <TakeBody p={p} lead={t.lead} wrap={(ch) => <Shell section={p.section} title={p.title} index={p.index} count={count}>{ch}</Shell>} />
             </TransitionSeries.Sequence>
           );
           return i === 0
@@ -210,7 +308,11 @@ export const defineExplainer = (cfg: {
       height={t.height}
       durationInFrames={1}
       defaultProps={{ only: [] as string[] }}
-      calculateMetadata={({ props }) => ({ durationInFrames: Math.max(1, makePlan(cfg.scenes, cfg.vo, t, props.only).total) })}
+      calculateMetadata={({ props }) => {
+        const { total, beats } = makePlan(cfg.scenes, cfg.vo, t, props.only);
+        // beats go back to the scripts (stills) through the resolved props, so they never re-derive the timing
+        return { durationInFrames: Math.max(1, total), props: { ...props, beats } };
+      }}
     />
   );
   return { Root };

@@ -29,8 +29,8 @@ const engine = flags.tts ?? v.cfg.tts ?? "kokoro";
 const kokoro = engine === "kokoro";
 // Kokoro voices look like "af_heart"; Gemini voices like "Charon". Gemini already speaks at a natural pace.
 const voice = flags.voice ?? v.cfg.voice ?? (kokoro ? "af_heart" : "Charon");
-const speed = Number(flags.speed ?? v.cfg.speed ?? (kokoro ? 1.1 : 1));
-const pause = Number(v.cfg.sentencePause ?? 0.22);
+const speed = Number(flags.speed ?? v.cfg.speed ?? 1); // 1.0: the user found 1.1 too fast to digest
+const pause = Number(v.cfg.sentencePause ?? 0.5); // breathing room between sentences
 const gap = Number(v.cfg.lineGap ?? 0.3); // silence between dialogue lines
 const cast = v.cfg.cast ?? {};
 const castOf = (who) => {
@@ -83,7 +83,37 @@ let tts;
 const load = async () => {
   if (tts) return tts;
   const { KokoroTTS } = await import("kokoro-js");
-  return (tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype: "fp32", device: "cpu" }));
+  tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", { dtype: "fp32", device: "cpu" });
+  // allow blended voices (see kokoroVoice): kokoro-js only validates the name, then reads voices/<name>.bin
+  const check = tts._validate_voice.bind(tts);
+  tts._validate_voice = (name) => (name.includes("_blend_") ? name.at(0) : check(name));
+  return tts;
+};
+
+// Kokoro voice blends: "af_heart:75,af_bella:20,am_michael:5" is a weighted average of the voices' style vectors
+// (the usual way to mix Kokoro voices). Written once into kokoro-js's voices folder under a hashed name, and
+// rewritten after a reinstall. The first voice's prefix sets the accent (a = American, b = British).
+const kokoroVoice = (spec) => {
+  if (!/[:,]/.test(spec)) return spec;
+  const parts = spec.split(",").map((s) => s.trim()).filter(Boolean).map((s) => {
+    const [name, w = "1"] = s.split(":");
+    return { name: name.trim(), w: Number(w) };
+  });
+  const total = parts.reduce((n, p) => n + p.w, 0);
+  const name = `${parts[0].name[0]}_blend_${crypto.createHash("sha1").update(spec).digest("hex").slice(0, 8)}`;
+  const dir = path.resolve(import.meta.dirname, "../node_modules/kokoro-js/voices");
+  const file = path.join(dir, name + ".bin");
+  if (!fs.existsSync(file)) {
+    let mix;
+    for (const p of parts) {
+      const b = fs.readFileSync(path.join(dir, p.name + ".bin"));
+      const v = new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4);
+      mix ??= new Float32Array(v.length);
+      for (let i = 0; i < v.length; i++) mix[i] += (v[i] * p.w) / total;
+    }
+    fs.writeFileSync(file, Buffer.from(mix.buffer));
+  }
+  return name;
 };
 
 const writeWav = (file, samples, rate) => {
@@ -114,7 +144,13 @@ const synth = async (spoken, { voice, speed, fx, instructions = "" }, out) => {
   const parts = [];
   let rate = 24000;
   for (const sentence of spoken.match(/\S.*?(?:[.!?:](?=\s|$)|$)/g).filter(Boolean)) {
-    const a = await t.generate(plain(sentence), { voice, speed });
+    // Kokoro has no vocal tags, so pause tags become real silence: <short pause> 0.8 s, <long pause> 3 s,
+    // <pause 4> any number of seconds (the think-time before a Predict/Quiz answer).
+    let hold = 0;
+    for (const m of sentence.matchAll(/<(short pause|long pause|pause\s+([\d.]+))>/g)) hold += m[2] ? Number(m[2]) : m[1] === "long pause" ? 3 : 0.8;
+    if (hold) parts.push(new Float32Array(Math.round(rate * hold)));
+    if (!plain(sentence)) continue;
+    const a = await t.generate(plain(sentence), { voice: kokoroVoice(voice), speed });
     rate = a.sampling_rate;
     parts.push(a.audio, new Float32Array(Math.round(rate * pause)));
   }
@@ -167,16 +203,6 @@ const pauseEnds = (file) => {
 };
 
 /**
- * Speech loudness per video frame (30 fps) as a compact string: one base-36 digit per frame, 0 (silent) … z (loud).
- * Drives mouth animation (story mode's useTalk), so a character's mouth opens on syllables and shuts on pauses.
- */
-const speechEnv = (file) => {
-  const r = spawnSync("ffmpeg", ["-i", file, "-af", "aresample=48000,asetnsamples=n=1600:p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-", "-f", "null", "-"], { encoding: "utf8", maxBuffer: 64 << 20 });
-  const db = [...r.stdout.matchAll(/RMS_level=(-?[\d.]+|-inf)/g)].map((m) => (m[1] === "-inf" ? -120 : Number(m[1])));
-  return db.map((d) => Math.round(Math.min(1, Math.max(0, (d + 32) / 22)) * 35).toString(36)).join("");
-};
-
-/**
  * Sentence starts of `text` → times, matched to the pauses in the audio (dynamic programming:
  * monotonic, each sentence takes the pause nearest its estimated time, or none if nothing is close).
  */
@@ -223,8 +249,7 @@ for (const s of narration) {
   if (!flags.force && !redo && cached?.hash === hash && fs.existsSync(mp3)) {
     // older entries predate sync marks: measure them from the existing audio, no re-synthesis
     const marks = cached.marks ?? (lines ? [] : alignSentences(plain(text), mp3, cached.dur));
-    const env = cached.env ?? speechEnv(mp3);
-    out.push({ ...cached, text, marks, env });
+    out.push({ ...cached, text, marks });
     continue;
   }
 
@@ -267,7 +292,7 @@ for (const s of narration) {
   ff(...inputs, "-filter_complex", [gaps, graph].filter(Boolean).join(";"), "-map", "[out]", "-ar", "44100", "-b:a", "160k", mp3);
   files.forEach((f) => fs.rmSync(f));
   const dur = duration(mp3);
-  out.push({ id: s.id, dur, text, hash, marks, ...(lines ? { lines: voLines } : {}), env: speechEnv(mp3) });
+  out.push({ id: s.id, dur, text, hash, marks, ...(lines ? { lines: voLines } : {}) });
   console.log(`  ${s.id.padEnd(16)} ${dur.toFixed(1)}s${lines ? `  (${lines.length} lines)` : ""}`);
 }
 // drop audio for scenes that no longer exist

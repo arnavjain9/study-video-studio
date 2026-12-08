@@ -1,34 +1,49 @@
 {
-  "name": "explainers",
+  "name": "study-video-studio",
   "private": true,
   "type": "module",
-  "description": "Narrated explainer videos (Remotion + Kokoro). One shared toolchain, one folder per video.",
+  "description": "Narrated, captioned learning videos (Remotion + Kokoro). One shared toolchain, one folder per video.",
   "scripts": {
     "new": "node scripts/new.mjs",
     "tts": "node scripts/tts.mjs",
-    "capture": "node scripts/capture.mjs",
     "check": "node scripts/check.mjs",
     "stills": "node scripts/stills.mjs",
     "studio": "node scripts/studio.mjs",
     "render": "node scripts/render.mjs",
     "clean": "node scripts/clean.mjs",
-    "listen": "node scripts/listen.mjs",
-    "sfx": "node scripts/sfx.mjs",
-    "sound": "node scripts/sound.mjs"
+    "finish": "node scripts/finish.mjs",
+    "listen": "node scripts/listen.mjs"
   },
   "dependencies": {
+    "@dagrejs/dagre": "^3.1.4",
+    "@phosphor-icons/react": "^2.1.10",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
     "@remotion/bundler": "4.0.532",
     "@remotion/cli": "4.0.532",
     "@remotion/google-fonts": "4.0.532",
+    "@remotion/layout-utils": "4.0.532",
+    "@remotion/paths": "4.0.532",
     "@remotion/renderer": "4.0.532",
+    "@remotion/three": "^4.0.532",
     "@remotion/transitions": "4.0.532",
+    "@types/three": "^0.187.0",
+    "codehike": "^1.1.0",
+    "d3-scale": "^4.0.3",
+    "d3-shape": "^3.2.1",
+    "katex": "^0.19.1",
     "kokoro-js": "^1.2.1",
-    "playwright": "^1.63.0",
+    "mafs": "^0.21.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "remotion": "4.0.532"
+    "remotion": "4.0.532",
+    "shiki": "^4.6.0",
+    "three": "^0.187.0"
   },
   "devDependencies": {
+    "@types/d3-scale": "^4.0.9",
+    "@types/d3-shape": "^3.2.0",
+    "@types/katex": "^0.16.8",
     "@types/react": "^19.3.0",
     "typescript": "^7.0.2"
   }

@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["lib", "videos", "templates"]
+  "include": ["lib", "projects", "templates"]
 }

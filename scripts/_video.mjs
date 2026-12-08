@@ -1,10 +1,10 @@
-// Resolves a video folder from a (partial) slug: `npm run render intro` → videos/intro-to-rust
+// Resolves a video folder from a (partial) slug: `npm run render intro` → projects/intro-to-rust
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const VIDEOS = path.join(ROOT, "videos");
+export const VIDEOS = path.join(ROOT, "projects");
 
 export const resolveVideo = (slug) => {
   const all = (fs.existsSync(VIDEOS) ? fs.readdirSync(VIDEOS) : []).filter((d) => fs.existsSync(path.join(VIDEOS, d, "index.tsx")));

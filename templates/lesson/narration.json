@@ -1,0 +1,16 @@
+[
+  {"id": "title", "text": "How does a neural network actually learn? In the next few minutes: guess, measure the miss, and nudge. That loop is the whole idea."},
+  {"id": "map", "text": "Three steps. First, the network makes a prediction. Then we measure the error. Finally, we update the weights, and repeat."},
+  {"id": "terms", "text": "Four words first. A weight is a number the network can change. The loss scores how wrong a guess is. The gradient says which way the loss goes uphill. And the learning rate is how big a step we take."},
+  {"id": "net", "text": "Here's a small network. Inputs flow forward, layer by layer, to an output. Every line is a weight. Learning means changing these numbers, like the one on this neuron."},
+  {"id": "layer", "text": "Before its activation, a layer just multiplies by a weight matrix, and a matrix moves the whole plane. Watch the grid. <pause 1> First it stretches sideways. Then it shears, and the upright lines lean over. The two arrows land exactly on the matrix's columns. Then the activation bends the plane: every line curves, and far-away points get squeezed in."},
+  {"id": "loss", "text": "To score a guess, take the target and subtract the prediction. Then square it. Squaring makes every miss positive. And big misses count much more."},
+  {"id": "descent", "text": "Picture the loss as a valley over one weight. The slope here points uphill. So we step the other way."},
+  {"id": "descent-2", "text": "Each step follows the update rule. Watch the weight and the loss fall together. <pause 1> Step after step, we roll down to the bottom, where the loss is lowest."},
+  {"id": "code", "text": "In code, it's four lines inside a loop. Predict. Compute the loss. Backpropagate to get gradients. Then the optimizer takes the step."},
+  {"id": "loop", "text": "Zoom out, and it's a cycle. Data goes into the model. Then the loss compares its output to the target. Then the gradient flows back. And the update changes the model for the next batch."},
+  {"id": "attention", "text": "The same idea trains a transformer. Its attention weights are learned too. Each row shows where one word looks. Here, it looks mostly at cat."},
+  {"id": "rates", "text": "The learning rate matters. Too small, and training crawls. Too large, and you overshoot the valley and bounce around. The sweet spot is in between."},
+  {"id": "quiz", "text": "Quick check. If the slope is positive, which way should the weight move? Pause and pick. The answer is down: we always step against the gradient."},
+  {"id": "outro", "text": "So: predict, measure the loss, step against the gradient, repeat. That loop, run millions of times, is how networks learn."}
+]

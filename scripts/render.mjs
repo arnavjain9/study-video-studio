@@ -1,4 +1,4 @@
-// Render one video (or a subset of its scenes) to videos/<slug>/out/.
+// Render one video (or a subset of its scenes) to projects/<slug>/out/.
 //   npm run render <video>                      full video → out/<slug>.mp4
 //   npm run render <video> kv pack --scale 0.5  just those scenes, half-res → out/preview.mp4
 // Only this video's folder is bundled (own entry + own public dir), so renders stay fast.
@@ -13,7 +13,7 @@ const only = pos.slice(1);
 if (!fs.existsSync(path.join(v.dir, "vo.json"))) die("no vo.json yet — run: npm run tts " + v.slug);
 const out = flags.out ?? path.join(v.dir, "out", only.length ? "preview.mp4" : `${v.slug}.mp4`);
 fs.mkdirSync(path.dirname(out), { recursive: true });
-const args = ["render", v.entry, "Main", out, "--public-dir", v.publicDir, "--props", JSON.stringify({ only }), "--log", "error"];
+const args = ["render", v.entry, "Main", out, "--public-dir", v.publicDir, "--props", JSON.stringify({ only }), "--log", "error", "--gl", flags.gl ?? "angle"];  // angle: WebGL for 3D scenes (@remotion/three)
 if (flags.scale) args.push("--scale", String(flags.scale));
 if (flags.frames) args.push("--frames", String(flags.frames));
 const t0 = Date.now();

@@ -1,0 +1,14 @@
+{
+  "title": "",
+  "source": "",
+  "voice": "af_heart",
+  "speed": 1.0,
+  "speech": {},
+  "captions": true,
+  "timing": {
+    "lead": 10,
+    "tail": 40,
+    "fade": 14
+  },
+  "sentencePause": 0.5
+}
