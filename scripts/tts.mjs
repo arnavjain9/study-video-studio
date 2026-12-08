@@ -128,7 +128,11 @@ const writeWav = (file, samples, rate) => {
 const ff = (...args) => execFileSync("ffmpeg", ["-y", "-loglevel", "error", ...args]);
 const duration = (f) => parseFloat(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", f]).toString());
 
-/** One utterance → loudness-normalized 44.1 kHz mono wav with edge silence trimmed. */
+const quiet = 10 ** (-50 / 20); // the -50 dB edge-trim threshold, as a sample amplitude
+const firstSound = (x) => { let i = 0; while (i < x.length && Math.abs(x[i]) <= quiet) i++; return i; };
+
+/** One utterance → loudness-normalized 44.1 kHz mono wav with edge silence trimmed. With Kokoro, returns the exact
+ *  start time (s) of each spoken sentence, known from synthesis; other engines return null (marks are estimated). */
 const synth = async (spoken, { voice, speed, fx, instructions = "" }, out) => {
   const trim = "silenceremove=start_periods=1:start_threshold=-50dB,areverse,silenceremove=start_periods=1:start_threshold=-50dB,areverse";
   const tail = [fx, "loudnorm=I=-16:TP=-1.5:LRA=11"].filter(Boolean).join(",");
@@ -138,29 +142,34 @@ const synth = async (spoken, { voice, speed, fx, instructions = "" }, out) => {
     const tempo = speed === 1 ? "" : `atempo=${speed},`;
     ff("-f", "s16le", "-ar", String(rate), "-ac", "1", "-i", pcm, "-af", `${tempo}${trim},${tail}`, "-ar", "44100", "-ac", "1", out);
     fs.rmSync(pcm);
-    return;
+    return null;
   }
   const t = await load();
-  const parts = [];
-  let rate = 24000;
+  const parts = [], starts = [];
+  let rate = 24000, len = 0;
   for (const sentence of spoken.match(/\S.*?(?:[.!?:](?=\s|$)|$)/g).filter(Boolean)) {
     // Kokoro has no vocal tags, so pause tags become real silence: <short pause> 0.8 s, <long pause> 3 s,
     // <pause 4> any number of seconds (the think-time before a Predict/Quiz answer).
     let hold = 0;
     for (const m of sentence.matchAll(/<(short pause|long pause|pause\s+([\d.]+))>/g)) hold += m[2] ? Number(m[2]) : m[1] === "long pause" ? 3 : 0.8;
-    if (hold) parts.push(new Float32Array(Math.round(rate * hold)));
+    if (hold) { parts.push(new Float32Array(Math.round(rate * hold))); len += parts.at(-1).length; }
     if (!plain(sentence)) continue;
     const a = await t.generate(plain(sentence), { voice: kokoroVoice(voice), speed });
     rate = a.sampling_rate;
+    starts.push(len + firstSound(a.audio)); // where this sentence's speech begins
     parts.push(a.audio, new Float32Array(Math.round(rate * pause)));
+    len += a.audio.length + parts.at(-1).length;
   }
-  const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  const all = new Float32Array(len);
   let o = 0;
   for (const p of parts) { all.set(p, o); o += p.length; }
+  // trim leading silence here (not in ffmpeg) so the sentence starts stay exact; ffmpeg trims only the tail
+  const lead = Math.min(firstSound(all), Math.max(0, len - 1));
   const raw = out + ".raw.wav";
-  writeWav(raw, all, rate);
-  ff("-i", raw, "-af", `${trim},${tail}`, "-ar", "44100", "-ac", "1", out);
+  writeWav(raw, all.subarray(lead), rate);
+  ff("-i", raw, "-af", `areverse,silenceremove=start_periods=1:start_threshold=-50dB,areverse,${tail}`, "-ar", "44100", "-ac", "1", out);
   fs.rmSync(raw);
+  return starts.map((s) => Math.max(0, (s - lead) / rate));
 };
 
 /** Transcribe a short clip with Gemini (same check as `npm run listen`). */
@@ -254,7 +263,7 @@ for (const s of narration) {
   }
 
   const segs = lines ?? [{ who: null, text: s.text, style: s.style }];
-  const files = [];
+  const files = [], exact = [];
   for (const [k, l] of segs.entries()) {
     const f = path.join(outDir, `${s.id}.${k}.wav`);
     const who = l.who ? castOf(l.who) : { voice, speed, fx: "", style: v.cfg.style ?? "" };
@@ -263,7 +272,7 @@ for (const s of narration) {
     for (let attempt = 1; ; attempt++) {
       // after 3 tries with a tag spoken aloud, drop the inline tags: right words matter more than the effect
       const text = attempt <= 3 ? forVoice(l.text) : plain(l.text);
-      await synth(forSpeech(text), { ...who, instructions }, f);
+      exact[k] = await synth(forSpeech(text), { ...who, instructions }, f);
       if (!checked || attempt > 3) break;
       const heard = await transcribe(f);
       if (heard === null || spokenClean(heard, l.text)) break;
@@ -278,7 +287,11 @@ for (const s of narration) {
     const d = duration(files[k]);
     const p = plain(l.text);
     if (k > 0) marks.push([ci, +t.toFixed(3)]);
-    for (const [i, at] of alignSentences(p, files[k], d)) marks.push([ci + i, +(t + at).toFixed(3)]);
+    // Kokoro: exact sentence starts from synthesis, if its sentences match the caption text one to one (a `speech`
+    // rule that adds or removes a sentence break falls back). Otherwise estimate them from pauses in the audio.
+    const sents = sentenceStarts(p), ex = exact[k];
+    const sync = ex?.length === sents.length ? sents.slice(1).map((i, n) => [i, ex[n + 1]]) : alignSentences(p, files[k], d);
+    for (const [i, at] of sync) marks.push([ci + i, +(t + at).toFixed(3)]);
     if (lines) voLines.push({ who: l.who, text: l.text, start: +t.toFixed(3), end: +(t + d).toFixed(3) });
     t += d + (k < segs.length - 1 ? gap : 0);
     ci += p.length + 1;
