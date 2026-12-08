@@ -89,6 +89,19 @@ for (const { comp, ids } of takes) {
   if (kws.size / sentences.length > 2) why.push(`${kws.size} reveals in ${sentences.length} sentence${sentences.length > 1 ? "s" : ""}`);
   if (why.length) fast.push(`${ids[0]} (${why.join(", ")})`);
 }
+// Corners: a box rounded on some corners and square on others (e.g. "16px 16px 0 0") reads as a rendering glitch.
+// Per-corner longhands also break silently: React writes an undefined one as "", which clears that corner of the
+// borderRadius shorthand. Text-only, like the checks above.
+const corners = [];
+for (const [name, body] of Object.entries(bodies)) {
+  const hits = [...body.matchAll(/border(?:Top|Bottom|Start|End)(?:Left|Right|Start|End)Radius|borderRadius:\s*["'`]([^"'`]+)["'`]/g)].filter((m) => {
+    if (!m[1]) return true;
+    const v = m[1].split("/")[0].trim().split(/\s+/);
+    return v.length > 1 && v.some((x) => parseFloat(x) === 0) && v.some((x) => parseFloat(x) > 0);
+  });
+  if (hits.length) corners.push(`${name} (${hits.map((m) => m[0]).join(", ")})`);
+}
+if (corners.length) console.log(`⚠ mixed corners: ${corners.join("; ")}\n  Round all four corners of a box alike (one borderRadius number). Square edges only where a shape meets a baseline (plot bars, which the kit draws).\n`);
 if (fast.length) console.log(`⚠ fast scenes: ${fast.join("; ")}\n  Aim for 130–160 wpm, sentences under ~20 words, one new thing per sentence: split long sentences, or give the idea another beat.\n`);
 if (late.length) console.log(`⚠ late reveals (s from last at() to the cut): ${late.join(", ")}\n  Check these with \`stills <video> <ids> -- --at 0.98\`; if an animation is cut off, reveal earlier or add a closing sentence.\n`);
 const tsc = spawnSync(path.join(ROOT, "node_modules/.bin/tsc"), ["--noEmit", "-p", ROOT], { encoding: "utf8" });

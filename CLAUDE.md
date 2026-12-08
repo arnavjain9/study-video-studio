@@ -47,7 +47,7 @@ projects/<slug>/   a video in progress (deleted by `finish` once delivered)
 |---|---|
 | `npm run new <slug> -- --source <src>` | scaffold from templates/lesson |
 | `npm run tts <video>` | narration → audio. Re-synthesizes only changed scenes (`--force` for all, `--voice`, `--speed`, `--tts`) |
-| `npm run check <video>` | scenes ↔ narration ↔ audio, every `at("kw")` exists in its narration, types; warns about late reveals (last `at()` under ~3 s before the cut) and fast scenes (over 165 wpm, a sentence over 22 words, or more than 2 reveals per sentence) |
+| `npm run check <video>` | scenes ↔ narration ↔ audio, every `at("kw")` exists in its narration, types; warns about late reveals (last `at()` under ~3 s before the cut) and fast scenes (over 165 wpm, a sentence over 22 words, or more than 2 reveals per sentence), and mixed box corners (some rounded, some square) |
 | `npm run stills <video> [ids…] [--at 0.8]` | one still per scene + `stills/sheet.png` and a layout audit (empty bands, overflow, busy frames; `--no-audit` to skip). Read the sheet to review layout. `--at 0.2,0.6,0.95` = several per scene |
 | `npm run listen <audio> ["question"]` | ask Gemini about an audio file: transcript by default, or a critique (needs the OpenRouter key) |
 | `npm run render <video> [ids…] [--scale 0.5]` | full → `out/<slug>.mp4`; with ids → `out/preview.mp4` (just those scenes) |
@@ -154,6 +154,10 @@ grow with the number of videos. Render a single scene while iterating; only do a
   out at 1720/s wide and scales up, so text grows too. Check that fixed-width rows still fit in 1720/s.
   Fit's box has no height: give the wrapped root `position: relative; width: 100%` (not `absolute; inset: 0`),
   and swap fixed column widths for `flex` ratios. Scenes laid out with absolute x/y coordinates can't be Fit-wrapped.
+- Never write a style longhand as `cond ? value : undefined` next to its shorthand (e.g. `borderBottomLeftRadius`
+  after `borderRadius`): React writes the undefined one as `""`, which clears that part of the shorthand. That is how
+  every `Flow` node got rounded tops and square bottoms (fixed 2026-12-08). Put the whole value in the shorthand, or
+  spread the longhand in only when it applies.
 - Emoji don't render reliably in headless Chrome; use Phosphor icons (`Icon`).
 - 3D (`Space`, @remotion/three) needs WebGL: render and stills pass `--gl angle` (override with `--gl`). Animate 3D
   only from `useCurrentFrame()` (never R3F's useFrame), and keep randomness seeded.

@@ -188,6 +188,9 @@ strength. `interpolate` ranges must increase: build keyword frames with `spread(
 - [ ] A `Predict` or `Quiz` every 3–5 minutes, with real think-time in the narration (`<pause 4>` before the answer); a `Chapters` map at each section start; key terms before mechanisms.
 - [ ] `npm run stills` layout audit is clean, or each remaining warning is a deliberate choice (title cards).
 - [ ] Borrowed figures carry a credit.
+- [ ] Every box, card or node has all four corners rounded alike: one `borderRadius` number, never per-corner
+      values or `"16px 16px 0 0"`. A box rounded on top and square on the bottom looks like a glitch. Only plot bars
+      meet their baseline square, and the kit draws those. `npm run check` warns about mixed corners.
 
 ## Component index (`lib/lesson`)
 
